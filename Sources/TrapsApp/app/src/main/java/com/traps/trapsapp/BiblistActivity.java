@@ -35,6 +35,7 @@ import com.traps.trapsapp.core.BibLoader;
 import com.traps.trapsapp.core.BiblistAdapter;
 import com.traps.trapsapp.core.CreateListTask;
 import com.traps.trapsapp.core.FFCanoeHelper;
+import com.traps.trapsapp.core.CompetFFCKHelper;
 import com.traps.trapsapp.core.ResetPenaltyTask;
 import com.traps.trapsapp.core.SMSData;
 import com.traps.trapsapp.core.SimpleInputDialog;
@@ -54,6 +55,7 @@ import java.util.Map;
 public class BiblistActivity extends AppCompatActivity implements OnClickListener, OnItemClickListener {
 
     private static final int FFCANOE_CONNECT_ACTIVITY = 0;
+    private static final int COMPETFFCK_CONNECT_ACTIVITY = 1;
     private static final int TERMINAL_ACTIVITY = 2;
     private static final int CONFIG_TERMINAL_ACTIVITY = 3;
     private static final int CONFIG_CHRONO_ACTIVITY = 4;
@@ -73,6 +75,7 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
     private SimpleInputDialog createBibListDialog;
 
     private FFCanoeHelper ffcanoeHelper;
+    private CompetFFCKHelper competFFCKHelper;
 
     // used to check the validity of SMS for each sender
     private Map<String, SparseArray<Long>> sequenceMap = new HashMap<String, SparseArray<Long>>();
@@ -146,6 +149,7 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
         listView.setFastScrollEnabled(true);
 
         ffcanoeHelper = FFCanoeHelper.getInstance();
+        competFFCKHelper = CompetFFCKHelper.getInstance();
         initReceiver();
         // init sound
         soundPool = new SoundPool(5, AudioManager.STREAM_MUSIC, 0);
@@ -234,6 +238,8 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
             MenuItem item = menu.findItem(R.id.connect);
             if (ffcanoeHelper.isActive()) {
                 item.setTitle(getTString(R.string.BiblistActivity_disconnect_ffcanoe));
+            } else if (competFFCKHelper.isActive()) {
+                item.setTitle("Déconnecter CompetFFCK");
             } else {
                 item.setTitle(getTString(R.string.BiblistActivity_connect_ffcanoe));
             }
@@ -320,6 +326,7 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
                 bib.setPenaltyMap(data.getMap());
                 // send over network
                 if (ffcanoeHelper.isActive()) sendBibPenalty(bib);
+                if (competFFCKHelper.isActive()) sendBibPenaltyCompetFFCK(bib);
                 break;
             }
             case SMSData.START_TYPE : {
@@ -327,6 +334,7 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
                 db.updateBibChrono(0, data.getBibnumber(), start);
                 bib.setChrono(0, start);
                 if (ffcanoeHelper.isActive()) sendBibChrono(bib);
+                if (competFFCKHelper.isActive()) sendBibChronoCompetFFCK(bib);
                 break;
             }
             case SMSData.FINISH_TYPE : {
@@ -334,6 +342,7 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
                 db.updateBibChrono(1, data.getBibnumber(), finish);
                 bib.setChrono(1, finish);
                 if (ffcanoeHelper.isActive()) sendBibChrono(bib);
+                if (competFFCKHelper.isActive()) sendBibChronoCompetFFCK(bib);
                 break;
 
             }
@@ -454,12 +463,35 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
 
     }
 
+    private void sendBibPenaltyCompetFFCK(Bib bib) {
+        if (!forwardPenalty) return;
+        SparseIntArray map = bib.getPenaltyMap();
+        for (int i = 0; i < map.size(); i++) {
+            int gateId = map.keyAt(i);
+            int value = map.valueAt(i);
+            if ((gateId >= 0) && (value > -1))
+                competFFCKHelper.addPenalty(bib.getBibnumber(), gateId, value);
+        }
+    }
+
+    private void sendBibChronoCompetFFCK(Bib bib) {
+        if (!forwardChrono) return;
+        int chrono = (int)bib.getTime();
+        if (chrono>0) competFFCKHelper.addChrono(bib.getBibnumber(), chrono);
+    }
+
 
     private void sendCheckedBibs() {
         if (ffcanoeHelper.isActive()) {
             for (Integer index : checkedList) {
                 sendBibPenalty(bibList.get(index));
                 sendBibChrono(bibList.get(index));
+            }
+            uncheckBibs();
+        } else if (competFFCKHelper.isActive()) {
+            for (Integer index : checkedList) {
+                sendBibPenaltyCompetFFCK(bibList.get(index));
+                sendBibChronoCompetFFCK(bibList.get(index));
             }
             uncheckBibs();
         } else {
@@ -511,6 +543,20 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
                         R.string.BiblistActivity_title));
             }
         }
+        // returning from CompetFFCK connection
+        else if (requestCode == COMPETFFCK_CONNECT_ACTIVITY) {
+            if (resultCode == RESULT_OK) {
+                setTitle(getResources().getString(
+                        R.string.BiblistActivity_title)
+                        + " | Connecté CompetFFCK");
+                forwardChrono = data.getBooleanExtra("forwardChrono", false);
+                forwardPenalty = data.getBooleanExtra("forwardPenalty", true);
+
+            } else {
+                setTitle(getResources().getString(
+                        R.string.BiblistActivity_title));
+            }
+        }
 
         else if (requestCode == TERMINAL_ACTIVITY || requestCode == CHRONO_ACTIVITY) {
             setTitle(getResources().getString(R.string.BiblistActivity_title));
@@ -535,8 +581,30 @@ public class BiblistActivity extends AppCompatActivity implements OnClickListene
             setTitle(getResources().getString(R.string.BiblistActivity_title));
             return;
         }
-        Intent intent = new Intent(this, FFCanoeConnectActivity.class);
-        startActivityForResult(intent, FFCANOE_CONNECT_ACTIVITY);
+        if (competFFCKHelper.isActive()) {
+            competFFCKHelper.disconnect(this);
+            setTitle(getResources().getString(R.string.BiblistActivity_title));
+            return;
+        }
+        // Show dialog to choose between FFCanoe and CompetFFCK
+        showConnectionDialog();
+    }
+
+    private void showConnectionDialog() {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Choisir la connexion")
+                .setItems(new String[]{"FFCanoe", "CompetFFCK"}, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            Intent intent = new Intent(BiblistActivity.this, FFCanoeConnectActivity.class);
+                            startActivityForResult(intent, FFCANOE_CONNECT_ACTIVITY);
+                        } else {
+                            Intent intent = new Intent(BiblistActivity.this, CompetFFCKConnectActivity.class);
+                            startActivityForResult(intent, COMPETFFCK_CONNECT_ACTIVITY);
+                        }
+                    }
+                });
+        builder.show();
     }
 
     @Override

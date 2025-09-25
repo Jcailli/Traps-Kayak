@@ -47,6 +47,11 @@
             android:label="@string/FFCanoeConnectActivity_title"
             android:windowSoftInputMode="stateHidden|adjustResize" >
         </activity>
+        <activity
+            android:name="com.traps.trapsapp.CompetFFCKConnectActivity"
+            android:label="Connexion CompetFFCK"
+            android:windowSoftInputMode="stateHidden|adjustResize" >
+        </activity>
 
         <activity
             android:name="com.traps.trapsapp.TerminalConfigActivity"
